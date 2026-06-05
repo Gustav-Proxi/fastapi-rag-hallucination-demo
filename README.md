@@ -1,227 +1,172 @@
-# FastAPI RAG Hallucination Demo — See Why RAG Fails (and How to Fix It)
+<h1 align="center">FastAPI RAG Hallucination Demo</h1>
 
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![FastAPI](https://img.shields.io/badge/fastapi-0.100+-green.svg)](https://fastapi.tiangolo.com/)
-[![ChromaDB](https://img.shields.io/badge/chromadb-latest-orange.svg)](https://www.trychroma.com/)
-[![VectorLens](https://img.shields.io/badge/VectorLens-integrated-purple.svg)](https://github.com/vectorlens/vectorlens)
-[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
+<p align="center"><em>See exactly why RAG hallucinates — 5 real failure modes, debugged live with VectorLens.</em></p>
 
-## Problem Statement
+<p align="center">
+  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.10+-58A6FF?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+"></a>
+  <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-0.104-58A6FF?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI"></a>
+  <a href="https://www.trychroma.com/"><img src="https://img.shields.io/badge/ChromaDB-0.4-7C3AED?style=flat-square" alt="ChromaDB"></a>
+  <a href="https://github.com/Gustav-Proxi/vectorlens"><img src="https://img.shields.io/badge/VectorLens-companion-7C3AED?style=flat-square" alt="VectorLens"></a>
+</p>
 
-Retrieval-Augmented Generation (RAG) systems are powerful but fragile. Even when documents are in your vector database, your LLM can:
-- **Ignore retrieved context** and generate false information
-- **Hallucinate facts** outside the knowledge base
-- **Pick the wrong chunks** due to poor retrieval
-- **Contradict itself** when context is incomplete
-- **Confabulate citations** that don't exist in source docs
-
-This demo shows **5 real failure modes** that plague RAG systems in production—and how **VectorLens** catches them in real time.
+<p align="center">
+  <a href="#overview">Overview</a> · <a href="#failure-modes">Failure Modes</a> · <a href="#quick-start">Quick Start</a> · <a href="#architecture">Architecture</a> · <a href="#project-structure">Project Structure</a>
+</p>
 
 ---
 
-## 5 RAG Hallucination Failure Modes
+## Overview
 
-| Mode | What Happens | Example |
-|------|--------------|---------|
-| **No Grounding** | LLM ignores retrieval context entirely | "Python was invented in 1984" (not in docs) |
-| **Retriever Miss** | Wrong k-nearest neighbors selected | Query about Python 2 returns Python 3.11 features |
-| **Semantic Mismatch** | Retrieved chunks don't actually answer query | "What is Python?" returns framework docs |
-| **Incomplete Context** | Too few documents to answer fully | "Compare Python and Go" but only Python docs exist |
-| **Contradicting Sources** | Multiple chunks contradict each other | "Python 2 is maintained" vs "Python 2 reached EOL in 2020" |
+RAG systems are powerful but fail in non-obvious ways. Even when the right documents are in your vector store, your LLM can:
+
+- **Ignore retrieved context** and answer from training data
+- **Hallucinate facts** that appear nowhere in your knowledge base
+- **Miss the right chunks** because of poor retrieval (`k` too small)
+- **Confabulate citations** to documents that don't exist
+- **Contradict itself** when retrieved chunks conflict
+
+This demo wires together FastAPI + ChromaDB + LangChain into a minimal RAG pipeline, then deliberately breaks it in five ways. [VectorLens](https://github.com/Gustav-Proxi/vectorlens) hooks into every LLM call and shows — on a live local dashboard — exactly which failure mode triggered and why.
+
+---
+
+## Failure Modes
+
+| # | Mode | What Happens | VectorLens Signal |
+|---|------|--------------|-------------------|
+| 1 | **No Grounding** | LLM ignores retrieved context, answers from training data | Response facts absent from context window |
+| 2 | **Retriever Miss** | `k=1` grabs the wrong nearest neighbor | Retrieved chunk score is weak; answer ungrounded |
+| 3 | **Semantic Mismatch** | Retrieved chunks are topically adjacent but don't answer the query | High cosine similarity, low answer coverage |
+| 4 | **Incomplete Context** | Topic is simply not in the knowledge base | All relevance scores > 0.5; LLM fabricates anyway |
+| 5 | **Contradicting Sources** | Two retrieved chunks make opposing claims | Response stitches contradictions without flagging them |
 
 ---
 
 ## Quick Start
 
-### 1. Clone & Install
+### 1. Clone and install
 
 ```bash
-git clone https://github.com/vectorlens/fastapi-rag-hallucination-demo
+git clone https://github.com/Gustav-Proxi/fastapi-rag-hallucination-demo
 cd fastapi-rag-hallucination-demo
 python -m venv venv
-source venv/bin/activate  # or `venv\Scripts\activate` on Windows
+source venv/bin/activate       # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 2. Set OpenAI API Key
+Or use the automated setup script:
+
+```bash
+./quickstart.sh
+```
+
+### 2. Set your OpenAI key
 
 ```bash
 cp .env.example .env
-# Edit .env and add your OpenAI API key
-export OPENAI_API_KEY=sk-your-key-here
+# edit .env — add OPENAI_API_KEY=sk-...
 ```
 
-### 3. Run the Demo
+### 3. Run
 
 ```bash
 python main.py
 ```
 
-You'll see:
-- **FastAPI server** at `http://127.0.0.1:8000`
-- **VectorLens dashboard** at `http://127.0.0.1:7756`
+- FastAPI server: `http://127.0.0.1:8000`
+- Swagger docs: `http://127.0.0.1:8000/docs`
+- VectorLens dashboard: `http://127.0.0.1:7756`
 
-### 4. Test Hallucinations
-
-Open another terminal:
+### 4. Trigger a hallucination
 
 ```bash
-# This will hallucinate (LLM ignores context)
+# Broken endpoint — no grounding constraint
 curl -X POST http://127.0.0.1:8000/query \
   -H "Content-Type: application/json" \
   -d '{"query": "When was Python first released?"}'
 
-# Watch the dashboard at http://127.0.0.1:7756 to see VectorLens catching it
+# Fixed endpoint — strict grounding
+curl -X POST http://127.0.0.1:8000/query-fixed \
+  -H "Content-Type: application/json" \
+  -d '{"query": "When was Python first released?"}'
 ```
 
----
+Watch the VectorLens dashboard at `http://127.0.0.1:7756` as each call comes in — the broken endpoint will show a low confidence score and a red grounding flag.
 
-## VectorLens Integration: Catching Hallucinations in Real Time
+### 5. Run broken vs. fixed pipelines directly
 
-VectorLens hooks into your RAG pipeline and **visually monitors** every retrieval and generation step.
+```bash
+# See 3 failure modes in your terminal
+python -c "from broken_rag import demonstrate_hallucinations; demonstrate_hallucinations()"
 
-### What You'll See on the Dashboard
-
-When you query the API:
-
-1. **Retrieval Step** — Shows which documents were fetched and their relevance scores
-2. **Context Window** — Displays the exact text passed to the LLM
-3. **Generated Response** — Shows what the LLM produced
-4. **Grounding Check** — RED flag if response contains facts not in retrieved context
-5. **Confidence Score** — How confident VectorLens is that the answer is grounded
-
-### Example: "When was Python first released?"
-
-**Without VectorLens:**
-- You get: "Python was first released on February 20, 1991, created by Guido van Rossum..."
-- You think: "Great, the RAG system works!"
-- Reality: The answer is correct, but the LLM might have used training data, not the documents
-
-**With VectorLens:**
-- Dashboard shows: ✓ Retrieved 5 documents about Python
-- Context window shows: "Python is a high-level programming language..."
-- Grounding analysis shows: ⚠️ "February 20, 1991" is NOT in any retrieved document
-- Confidence: 0.42 (LOW) — Red flag in dashboard
-
-Now you know: **The LLM hallucinated the date.** Fix it by adding a system prompt.
+# See the corrected versions
+python -c "from fixed_rag import demonstrate_fix; demonstrate_fix()"
+```
 
 ---
 
 ## Architecture
 
+```mermaid
+flowchart TD
+    Client(["HTTP Client"]) -->|POST /query or /query-fixed| API["FastAPI\n(main.py)"]
+    API --> Retriever["ChromaDB\nk-NN retrieval"]
+    Retriever -->|top-k chunks| Prompt["Prompt Assembly\n(broken or grounded)"]
+    Prompt -->|context + question| LLM["OpenAI\ngpt-3.5-turbo"]
+    LLM -->|response| VL["VectorLens\nobserve()"]
+    VL -->|traced call| Dashboard["Dashboard\n127.0.0.1:7756"]
+    VL -->|QueryResponse| API
 ```
-┌─────────────────────────────────────────────────────────┐
-│                    Your Application                      │
-│                    (FastAPI /query)                      │
-└────────────────┬────────────────────────────────────────┘
-                 │
-                 ↓
-        ┌─────────────────┐
-        │  VectorLens     │
-        │  Integration    │ ← Intercepts all LLM calls
-        │  (observe())    │
-        └────────┬────────┘
-                 │
-        ┌────────↓─────────────┐
-        │                      │
-        ↓                      ↓
-   ┌──────────┐         ┌──────────────┐
-   │ ChromaDB │         │   OpenAI     │
-   │ (Embed & │         │   (Generate) │
-   │  Retrieve)│        └──────────────┘
-   └──────────┘
-        │
-        └──→ VectorLens Dashboard (http://127.0.0.1:7756)
-             - Live trace visualization
-             - Grounding analysis
-             - Confidence scores
-```
+
+The key difference between `/query` (broken) and `/query-fixed` is the system prompt. The broken prompt does not instruct the LLM to restrict itself to the retrieved context — so it freely uses training-data knowledge. The fixed prompt adds an explicit grounding constraint and a fallback instruction (`"I don't have this information"`).
 
 ---
 
-## Code Structure
+## VectorLens Integration
 
-```
-fastapi-rag-hallucination-demo/
-├── main.py                 # FastAPI app + VectorLens integration
-├── broken_rag.py          # 3 failure modes (intentionally broken)
-├── fixed_rag.py           # Corrected RAG with system prompt
-├── requirements.txt       # Dependencies
-├── .env.example           # API key template
-└── README.md              # This file
-```
-
----
-
-## Run the Broken vs. Fixed Pipeline
-
-### See the Problem:
-
-```bash
-python -c "from broken_rag import demonstrate_hallucinations; demonstrate_hallucinations()"
-```
-
-Output shows:
-- Mode 1: "No Grounding" — LLM invents facts
-- Mode 2: "Retriever Miss" — k=1 grabs wrong chunk
-- Mode 3: "Incomplete Context" — topic not in docs
-
-### See the Fix:
-
-```bash
-python -c "from fixed_rag import demonstrate_fix; demonstrate_fix()"
-```
-
-Output shows:
-- Proper system prompt enforcing grounding
-- k=5 retrieval for better coverage
-- Clear failure modes documented
-
----
-
-## Integration with Your Own RAG
-
-To add VectorLens to your RAG:
+VectorLens is the companion observability tool ([Gustav-Proxi/vectorlens](https://github.com/Gustav-Proxi/vectorlens)). It requires zero configuration: call `vectorlens.serve()` once to start the dashboard, then wrap your LLM with `vectorlens.observe()`.
 
 ```python
 import vectorlens
-from langchain.chat_models import ChatOpenAI
 
-# Start the dashboard (runs on http://127.0.0.1:7756)
-vectorlens.serve()
-
-# Wrap your LLM
+vectorlens.serve()                  # start dashboard on :7756 (non-blocking)
 llm = ChatOpenAI(model="gpt-3.5-turbo")
-llm = vectorlens.observe(llm)  # Now all calls are traced
+llm = vectorlens.observe(llm)       # all subsequent calls are traced
+```
 
-# Use RAG as normal
-response = llm.predict(...)  # VectorLens records this
+For each query the dashboard shows:
+
+1. Which documents were retrieved and their relevance scores
+2. The exact context window sent to the LLM
+3. The generated response
+4. A grounding check — red flag if response claims facts not present in the context
+5. A confidence score (0–1); anything below 0.7 is flagged
+
+---
+
+## Project Structure
+
+```
+fastapi-rag-hallucination-demo/
+├── main.py              # FastAPI app — /query (broken) and /query-fixed endpoints
+├── broken_rag.py        # Three standalone failure-mode demos
+├── fixed_rag.py         # Corrected counterparts + RAG best practices
+├── quickstart.sh        # One-command setup (Unix/macOS)
+├── requirements.txt     # Pinned dependencies
+├── .env.example         # Environment variable template
+└── README.md
 ```
 
 ---
 
-## Next Steps
+## RAG Best Practices (from `fixed_rag.py`)
 
-1. **Explore Failure Modes** — Run `broken_rag.py`, watch the dashboard
-2. **Add Your Docs** — Replace sample documents with your own knowledge base
-3. **Fine-Tune Prompts** — Use VectorLens grounding scores to improve system prompts
-4. **Monitor Production** — VectorLens works in deployed FastAPI apps too
-
----
-
-## FAQ
-
-**Q: Why does my RAG hallucinate even with documents in the vector store?**
-A: The LLM doesn't know to *restrict* itself to the retrieved context. It uses all its training data unless you force it with a system prompt (see `fixed_rag.py`).
-
-**Q: Can VectorLens catch hallucinations in production?**
-A: Yes. VectorLens integrates with any LangChain LLM wrapper. Deploy the dashboard separately to monitor live RAG calls.
-
-**Q: What if I don't have an OpenAI API key?**
-A: You can use any LangChain-compatible LLM (Anthropic, Hugging Face, local Ollama, etc.). VectorLens works with all of them.
-
-**Q: Does VectorLens slow down inference?**
-A: Minimal overhead. Dashboard runs async; tracing adds ~5-10ms per call.
+| Practice | Why it matters |
+|----------|---------------|
+| Explicit grounding constraint in system prompt | Prevents LLM from silently using training-data knowledge |
+| `k >= 5` retrieval | Single-document retrieval misses context for multi-faceted queries |
+| Relevance thresholding | If top-k scores are weak, admit "not enough context" rather than fabricating |
+| Citation requirement | Forces the LLM to ground each claim; VectorLens can verify inline |
+| Dashboard monitoring | Catches regressions in grounding quality before users do |
 
 ---
 
@@ -233,11 +178,7 @@ MIT
 
 ## See Also
 
-- [VectorLens GitHub](https://github.com/vectorlens/vectorlens)
-- [LangChain Docs](https://python.langchain.com/)
+- [VectorLens](https://github.com/Gustav-Proxi/vectorlens) — the hallucination debugger this demo is built around
+- [LangChain docs](https://python.langchain.com/)
 - [ChromaDB](https://www.trychroma.com/)
-- [RAG Hallucination Literature](https://arxiv.org/search/?query=rag+hallucination&searchtype=all)
-
----
-
-**Made for developers who want to ship RAG systems that actually work.**
+- [FastAPI](https://fastapi.tiangolo.com/)
